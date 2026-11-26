@@ -70,26 +70,46 @@ async def generate_ai_quiz() -> List[dict]:
         "қазақ тілінде 10 бірегей, қызықты және тарихи тұрғыдан дәл тест сұрағын құрастыр. "
         "Әр сұрақтың 4 жауап нұсқасы болсын, тек біреуі ғана дұрыс болсын."
     )
-    response = await ai_client.aio.models.generate_content(
-        model="gemini-3.8-flash",
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=QuizList,
-            temperature=0.8,
-        ),
-    )
 
-    if response.parsed is not None:
-        return [q.model_dump() for q in response.parsed.questions]
+    models_to_try = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    last_error = None
 
-    raw_text = (response.text or "").strip()
-    if raw_text.startswith("```"):
-        lines = raw_text.splitlines()
-        raw_text = "\n".join(lines[1:-1]).strip()
+    for model_name in models_to_try:
+        for attempt in range(3):
+            try:
+                response = await ai_client.aio.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=QuizList,
+                        temperature=0.8,
+                    ),
+                )
 
-    data = json.loads(raw_text)
-    return data["questions"]
+                if response.parsed is not None:
+                    return [q.model_dump() for q in response.parsed.questions]
+
+                raw_text = (response.text or "").strip()
+                if raw_text.startswith("```"):
+                    lines = raw_text.splitlines()
+                    raw_text = "\n".join(lines[1:-1]).strip()
+
+                data = json.loads(raw_text)
+                return data["questions"]
+
+            except Exception as e:
+                last_error = e
+                err_str = str(e)
+                logging.warning(
+                    f"Model {model_name} attempt {attempt + 1}/3 failed: {err_str}"
+                )
+                if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str:
+                    await asyncio.sleep(2 * (attempt + 1))
+                    continue
+                break
+
+    raise last_error
 
 # --- Кезекті сұрақты жіберу функциясы ---
 async def send_question(chat_id: int, bot: Bot, state: FSMContext):
