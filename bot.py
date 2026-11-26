@@ -28,6 +28,7 @@ from content import BIOGRAPHY_TEXT, DATES_TEXT, SOURCES_TEXT
 
 # Логтарды баптау
 logging.basicConfig(level=logging.INFO)
+logging.getLogger("google_genai").setLevel(logging.WARNING)
 
 # Орта айнымалылары (Render Environment Variables)
 BOT_TOKEN = os.getenv("BOT_TOKEN")
@@ -71,11 +72,12 @@ async def generate_ai_quiz() -> List[dict]:
         "Әр сұрақтың 4 жауап нұсқасы болсын, тек біреуі ғана дұрыс болсын."
     )
 
-    models_to_try = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    models_to_try = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
+    retry_delays = [1.5, 3.0]
     last_error = None
 
     for model_name in models_to_try:
-        for attempt in range(3):
+        for attempt in range(len(retry_delays) + 1):
             try:
                 response = await ai_client.aio.models.generate_content(
                     model=model_name,
@@ -102,15 +104,18 @@ async def generate_ai_quiz() -> List[dict]:
                 last_error = e
                 err_str = str(e)
                 logging.warning(
-                    f"Model {model_name} attempt {attempt + 1}/3 failed: {err_str}"
+                    f"Model {model_name} attempt {attempt + 1} failed: {err_str}"
                 )
-                if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str:
-                    await asyncio.sleep(2 * (attempt + 1))
+                is_transient = any(
+                    code in err_str
+                    for code in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED")
+                )
+                if is_transient and attempt < len(retry_delays):
+                    await asyncio.sleep(retry_delays[attempt])
                     continue
                 break
 
-    raise last_error
-
+    raise last_error or RuntimeError("Сұрақтарды генерациялау мүмкін болмады.")
 # --- Кезекті сұрақты жіберу функциясы ---
 async def send_question(chat_id: int, bot: Bot, state: FSMContext):
     data = await state.get_data()
