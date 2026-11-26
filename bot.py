@@ -71,7 +71,7 @@ async def generate_ai_quiz() -> List[dict]:
         "Әр сұрақтың 4 жауап нұсқасы болсын, тек біреуі ғана дұрыс болсын."
     )
     response = await ai_client.aio.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.8-flash",
         contents=prompt,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
@@ -79,7 +79,16 @@ async def generate_ai_quiz() -> List[dict]:
             temperature=0.8,
         ),
     )
-    data = json.loads(response.text)
+
+    if response.parsed is not None:
+        return [q.model_dump() for q in response.parsed.questions]
+
+    raw_text = (response.text or "").strip()
+    if raw_text.startswith("```"):
+        lines = raw_text.splitlines()
+        raw_text = "\n".join(lines[1:-1]).strip()
+
+    data = json.loads(raw_text)
     return data["questions"]
 
 # --- Кезекті сұрақты жіберу функциясы ---
